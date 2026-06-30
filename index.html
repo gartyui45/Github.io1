@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>InterceptMail Pro - Direto Render</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    :root {
+      --bg: #121212;
+      --card: #1e1e1e;
+      --primary: #0078d4;
+      --text: #ffffff;
+      --accent: #ffb900;
+      --gray: #2d2d2d;
+    }
+    body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 15px; }
+    .container { max-width: 480px; margin: 0 auto; }
+    h2, h3 { text-align: center; color: var(--primary); margin-bottom: 5px; }
+    .card { background: var(--card); padding: 15px; border-radius: 10px; margin-bottom: 15px; box-shadow: 0 4px 8px rgba(0,0,0,0.3); }
+    select, button { width: 100%; padding: 12px; margin-top: 8px; border-radius: 6px; border: none; box-sizing: border-box; font-size: 1rem; }
+    select { background: var(--gray); color: white; }
+    button { background: var(--primary); color: white; font-weight: bold; cursor: pointer; transition: 0.2s; }
+    button:hover { opacity: 0.9; }
+    .display-box { font-size: 1.1rem; text-align: center; padding: 14px; background: #252525; border-radius: 6px; margin-top: 10px; border: 1px dashed var(--primary); cursor: pointer; color: var(--accent); font-weight: bold; word-break: break-all; }
+    .display-box:active { background: #333; }
+    .inbox-item { background: #252525; padding: 12px; margin-top: 8px; border-radius: 6px; border-left: 4px solid var(--accent); }
+    .list-item { display: flex; justify-content: space-between; align-items: center; background: #252525; padding: 10px; margin-top: 6px; border-radius: 6px; font-size: 0.95rem; }
+    .delete-btn { background: none; color: #e81123; width: auto; padding: 0; margin: 0; font-size: 1.2rem; }
+    .info-text { text-align: center; font-size: 0.75rem; color: #888; margin-top: 6px; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h2>InterceptMail Client</h2>
+  <p style="text-align:center; font-size:0.8rem; margin-top:0; color:#aaa;">Conexão Direta ao Servidor Render</p>
+
+  <div class="card">
+    <label for="domainSelect">Selecione o Provedor Alvo:</label>
+    <select id="domainSelect">
+      <option value="@gmail.com">@gmail.com</option>
+      <option value="@hotmail.com">@hotmail.com</option>
+      <option value="@outlook.com">@outlook.com</option>
+      <option value="@yahoo.com">@yahoo.com</option>
+    </select>
+    <button onclick="generateMaskedEmail()">Gerar E-mail Mascarado</button>
+    
+    <div class="display-box" id="emailCurrent" onclick="copyMaskedToClipboard()">Nenhum e-mail gerado</div>
+    <p class="info-text">Clique no endereço acima para copiar o e-mail com a máscara.</p>
+    
+    <button style="background: #252525; font-size:0.85rem;" onclick="saveToFavorites()">⭐ Salvar nos Favoritos</button>
+  </div>
+
+  <div class="card">
+    <h3>📥 Caixa de Interceptação</h3>
+    <div id="emailInbox">Gere um endereço para iniciar a escuta de dados...</div>
+  </div>
+
+  <div class="card">
+    <h3>⭐ Meus Favoritos</h3>
+    <div id="favoritesList"></div>
+    
+    <h3 style="margin-top:20px;">⏳ Histórico Recente</h3>
+    <div id="historyList"></div>
+  </div>
+</div>
+
+<script>
+  // Registra o Service Worker estrutural da PWA
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js');
+  }
+
+  // ==========================================
+  // CONFIGURAÇÃO: ATUALIZE COM O SEU LINK DA RENDER AQUI
+  // ==========================================
+  const URL_DO_SEU_SERVIDOR = "https://meu-interceptador.onrender.com"; 
+
+  let internalLogin = "";
+  let publicMaskedEmail = "";
+  let loopMonitor = null;
+
+  let favorites = JSON.parse(localStorage.getItem('int_favs')) || [];
+  let historyLog = JSON.parse(localStorage.getItem('int_hist')) || [];
+
+  // 1. GERA O IDENTIFICADOR ÚNICO E MOSTRA A MÁSCARA VISUAL SELECIONADA
+  function generateMaskedEmail() {
+    if(loopMonitor) clearInterval(loopMonitor);
+    document.getElementById('emailInbox').innerHTML = "Conectando ao túnel de escuta na Render...";
+
+    // Cria o ID exclusivo do utilizador para monitoramento (ex: user4a9f2x)
+    internalLogin = "user" + Math.random().toString(36).substring(2, 10);
+    
+    // Junta o ID com a máscara visual que escolheu no ecrã
+    const chosenMask = document.getElementById('domainSelect').value;
+    publicMaskedEmail = internalLogin + chosenMask; 
+
+    // Atualiza a caixa de texto para que possa copiar
+    document.getElementById('emailCurrent').innerText = publicMaskedEmail;
+    
+    saveToHistory(publicMaskedEmail);
+
+    // Inicia a verificação automática direta no seu servidor a cada 4 segundos
+    loopMonitor = setInterval(fetchServerInbox, 4000);
+  }
+
+  // 2. SOLICITA OS DADOS DE FORMA DIRETA E ASSÍNCRONA À SUA API NA RENDER
+  async function fetchServerInbox() {
+    if (!internalLogin) return;
+    const inboxContainer = document.getElementById('emailInbox');
+
+    try {
+      // O HTML faz a requisição direta para a rota de consulta (/api/check-inbox) do seu Node.js
+      let response = await fetch(`${URL_DO_SEU_SERVIDOR}/api/check-inbox?login=${internalLogin}`);
+      let messages = await response.json();
+      
+      if (messages.length > 0) {
+        let msgData = messages[0];
+        
+        // Exibe o conteúdo e o código capturado de forma limpa
+        inboxContainer.innerHTML = `
+          <div class="inbox-item">
+            <strong>De:</strong> ${msgData.from}<br>
+            <strong>Assunto:</strong> ${msgData.subject}<br>
+            <p style="background:#121212; padding:10px; border-radius:4px; margin-top:5px; word-break:break-word;">
+              <strong>Código Capturado:</strong><br>
+              <span style="color:var(--accent); font-weight:bold; font-size:1.3rem;">${msgData.textBody}</span>
+            </p>
+          </div>`;
+        clearInterval(loopMonitor); // Para a busca repetitiva após obter o código
+      } else {
+        inboxContainer.innerHTML = `<div>Escutando tráfego na Render para:<br><span style="color:var(--primary); font-weight:bold;">${publicMaskedEmail}</span></div>`;
+      }
+    } catch (e) {
+      // Se o servidor gratuito da Render estiver a "acordar", esta mensagem aparecerá temporariamente
+      inboxContainer.innerHTML = `<div style="color:#ffb900;">A acordar o servidor na nuvem... Aguarde alguns segundos.</div>`;
+    }
+  }
+
+  // 3. COPIA O E-MAIL MASCARADO EXATO PARA O SEU CLIPBOARD (CTRL+V)
+  function copyMaskedToClipboard() {
+    if(!publicMaskedEmail) return;
+    navigator.clipboard.writeText(publicMaskedEmail);
+    alert("Copiado com sucesso: " + publicMaskedEmail);
+  }
+
+  // 4. SISTEMA DE FAVORITOS E HISTÓRICO
+  function saveToHistory(item) {
+    if(!historyLog.includes(item)) {
+      historyLog.push(item);
+      if(historyLog.length > 3) historyLog.shift();
+      localStorage.setItem('int_hist', JSON.stringify(historyLog));
+      renderLists();
+    }
+  }
+
+  function saveToFavorites() {
+    if(publicMaskedEmail && !favorites.includes(publicMaskedEmail)) {
+      favorites.push(publicMaskedEmail);
+      localStorage.setItem('int_favs', JSON.stringify(favorites));
+      renderLists();
+    }
+  }
+
+  function removeFavorite(item) {
+    favorites = favorites.filter(i => i !== item);
+    localStorage.setItem('int_favs', JSON.stringify(favorites));
+    renderLists();
+  }
+
+  function renderLists() {
+    const favList = document.getElementById('favoritesList');
+    const histList = document.getElementById('historyList');
+
+    favList.innerHTML = favorites.length === 0 ? '<div style="color:gray; font-size:0.9rem;">Nenhum favorito salvo.</div>' : '';
+    favorites.forEach(item => {
+      favList.innerHTML += `
+        <div class="list-item">
+          <span>📧 ${item}</span>
+          <button class="delete-btn" onclick="removeFavorite('${item}')">❌</button>
+        </div>`;
+    });
+
+    histList.innerHTML = historyLog.length === 0 ? '<div style="color:gray; font-size:0.9rem;">Nenhum registro.</div>' : '';
+    historyLog.slice().reverse().forEach(item => {
+      histList.innerHTML += `<div class="list-item"><span>⏳ ${item}</span></div>`;
+    });
+  }
+
+  // Renderização inicial
+  renderLists();
+</script>
+</body>
+</html>
